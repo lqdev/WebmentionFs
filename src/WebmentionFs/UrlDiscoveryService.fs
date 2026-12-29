@@ -1,200 +1,174 @@
 namespace WebmentionFs.Services
 
 open System
+open System.Net.Http
+open System.Text
+open System.Threading.Tasks
 open Microsoft.AspNetCore.Http
 open FSharp.Data
 open WebmentionFs
 open WebmentionFs.Constants
 open Utils
 
-/// <summary>
-/// Service for discovering webmention endpoints from target URLs.
-/// Implements the W3C Webmention specification's endpoint discovery methods:
-/// HTTP Link header, HTML link elements, and HTML anchor elements.
-/// </summary>
-type UrlDiscoveryService () = 
+type private DiscoveryAttempt =
+    | Found of EndpointUrlData
+    | Missing
+    | Failed of string
 
-    /// <summary>
-    /// Extracts webmention endpoint URL from HTML using a CSS selector.
-    /// </summary>
-    /// <param name="urlData">The source and target URL data.</param>
-    /// <param name="cssSelector">CSS selector to find the endpoint element.</param>
-    /// <returns>A task with DiscoverySuccess containing endpoint, or DiscoveryError if not found.</returns>
-    let getEndpointFromHref (urlData:UrlData) (cssSelector:string) = 
-        task {
-            let! docResponse = getDocumentContentAsync urlData.Target
+/// <summary>Discovers Webmention endpoints from target URLs.</summary>
+type UrlDiscoveryService internal
+    (getHeaders: Uri -> Task<HttpResponseMessage>, getContent: Uri -> Task<HttpResponseMessage>) =
 
-            let! body = docResponse.Content.ReadAsStringAsync()
-            
-            let docContent = HtmlDocument.Parse(body)
+    let tryResolveEndpoint (target: Uri) (candidate: string) =
+        if String.IsNullOrWhiteSpace candidate then None
+        else
+            match Uri.TryCreate(target, candidate.Trim()) with
+            | true, endpoint when endpoint.IsAbsoluteUri &&
+                                  (endpoint.Scheme = Uri.UriSchemeHttp || endpoint.Scheme = Uri.UriSchemeHttps) -> Some endpoint
+            | _ -> None
 
-            let urls = getUrlFromSourceDocument docContent cssSelector urlData.Target
+    let splitLinkValues (value: string) =
+        let values = ResizeArray<string>()
+        let current = StringBuilder()
+        let mutable inTarget = false
+        let mutable inQuotedString = false
+        let mutable escaped = false
 
-            return 
-                match urls.IsEmpty with
-                | true -> DiscoveryError $"Could not find endpoint in {cssSelector}"
-                | false -> 
-                    let webmentionUrl = urls |> List.head
-                    DiscoverySuccess { Endpoint = new Uri(webmentionUrl); RequestBody = urlData }             
-        }
+        for character in value do
+            if escaped then
+                current.Append(character) |> ignore
+                escaped <- false
+            elif inQuotedString && character = '\\' then
+                current.Append(character) |> ignore
+                escaped <- true
+            elif character = '"' then
+                current.Append(character) |> ignore
+                inQuotedString <- not inQuotedString
+            elif not inQuotedString && character = '<' then
+                current.Append(character) |> ignore
+                inTarget <- true
+            elif not inQuotedString && character = '>' then
+                current.Append(character) |> ignore
+                inTarget <- false
+            elif character = ',' && not inTarget && not inQuotedString then
+                values.Add(current.ToString())
+                current.Clear() |> ignore
+            else
+                current.Append(character) |> ignore
 
-    /// <summary>
-    /// Discovers webmention endpoint from HTTP Link header.
-    /// Parses the Link header for rel="webmention" and extracts the URL.
-    /// </summary>
-    /// <param name="data">The source and target URL data.</param>
-    /// <returns>A task with DiscoverySuccess if Link header found, or DiscoveryError.</returns>
-    let discoverUrlInHeaderAsync (data:UrlData) = 
-        task {
-            let! sourceDocResponse = getDocumentHeadersAsync data.Target
-            
-            // Get request headers
-            let responseHeaders = 
-                [
-                    for header in sourceDocResponse.Headers do
-                        header.Key.ToLower(), header.Value
-                ]
+        values.Add(current.ToString())
+        values
 
-            // Look for webmention header
-            try
-                // Find "link" header that contains "webmention"
-                let webmentionHeader =
-                    responseHeaders
-                    |> Seq.filter(fun (k,_) -> k = Http.linkHeader)
-                    |> Seq.map(fun (_,v) -> v |> Seq.filter(fun header -> header.Contains(Http.webmentionRel)))
-                    |> Seq.head
-                    |> List.ofSeq
-                    |> List.head
+    let tryFindHeaderEndpoint (response: HttpResponseMessage) (data: UrlData) =
+        match response.Headers.TryGetValues("Link") with
+        | false, _ -> None
+        | true, values ->
+            values
+            |> Seq.collect splitLinkValues
+            |> Seq.tryPick (fun value ->
+                let openBracket = value.IndexOf('<')
+                let closeBracket = value.IndexOf('>')
+                if openBracket < 0 || closeBracket <= openBracket then None
+                else
+                    let relation = value.Substring(closeBracket + 1)
+                    let hasWebmentionRel =
+                        relation.Split(';', StringSplitOptions.RemoveEmptyEntries)
+                        |> Array.exists (fun parameter ->
+                            let parts = parameter.Split('=', 2)
+                            parts.Length = 2 && parts.[0].Trim().Equals("rel", StringComparison.OrdinalIgnoreCase) &&
+                            parts.[1].Trim().Trim('"', '\'').Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                            |> Array.exists (fun rel -> rel.Equals("webmention", StringComparison.OrdinalIgnoreCase)))
+                    if hasWebmentionRel then
+                        tryResolveEndpoint data.Target (value.Substring(openBracket + 1, closeBracket - openBracket - 1))
+                    else None)
 
-                // Get first part of "link" header
-                let webmentionUrl = 
-                    webmentionHeader.Split(';')
-                    |> Array.head
-
-                // Remove angle brackets from URL
-                let sanitizedWebmentionUrl = 
-                    webmentionUrl
-                        .Replace("<","")
-                        .Replace(">","")
-                        .Trim()
-
-                return DiscoverySuccess { Endpoint = new Uri(sanitizedWebmentionUrl) ; RequestBody = data }
-            with
-                | ex -> return DiscoveryError $"{ex}"                 
-        }
-
-    /// <summary>
-    /// Discovers webmention endpoint from HTML link element with rel="webmention".
-    /// </summary>
-    /// <param name="data">The source and target URL data.</param>
-    /// <returns>A task with DiscoverySuccess if link element found, or DiscoveryError.</returns>
-    let discoverUrlInLinkTagAsync (data:UrlData) = 
+    let discoverUrlInHeaderAsync (data: UrlData) = task {
         try
-            task {
-                return! getEndpointFromHref data EndpointSelectors.linkElement
-            }
-        with
-            | ex -> task { return DiscoveryError $"{ex}" }         
+            use! response = getHeaders data.Target
+            if not response.IsSuccessStatusCode && response.StatusCode <> Net.HttpStatusCode.MethodNotAllowed && response.StatusCode <> Net.HttpStatusCode.NotImplemented then
+                return Failed "Webmention discovery failed: HTTP header request returned an unsuccessful status."
+            else
+                match tryFindHeaderEndpoint response data with
+                | Some endpoint -> return Found { Endpoint = endpoint; RequestBody = data }
+                | None -> return Missing
+        with _ ->
+            return Failed "Webmention discovery failed: HTTP header request failed."
+    }
 
-    /// <summary>
-    /// Discovers webmention endpoint from HTML anchor element with rel="webmention".
-    /// </summary>
-    /// <param name="data">The source and target URL data.</param>
-    /// <returns>A task with DiscoverySuccess if anchor element found, or DiscoveryError.</returns>
-    let discoverUrlInAnchorTagAsync (data: UrlData) = 
+    let loadHtmlAsync (target: Uri) = task {
         try
-            task {
-                return! getEndpointFromHref data EndpointSelectors.anchorElement
-            }
-        with
-            | ex -> task { return DiscoveryError $"{ex}" }
+            use! response = getContent target
+            if not response.IsSuccessStatusCode then
+                return Error "Webmention discovery failed: HTML request returned an unsuccessful status."
+            else
+                let! body = response.Content.ReadAsStringAsync()
+                try return Ok (HtmlDocument.Parse body)
+                with _ -> return Error "Webmention discovery failed: HTML parsing failed."
+        with _ ->
+            return Error "Webmention discovery failed: HTML request failed."
+    }
 
-    /// <summary>
-    /// Constructs a complete URL for the webmention endpoint.
-    /// Handles relative URLs by combining with the target's authority.
-    /// </summary>
-    /// <param name="data">The endpoint URL data to construct.</param>
-    /// <returns>EndpointUrlData with a properly constructed absolute URL.</returns>
-    let constructUrl (data: EndpointUrlData) = 
+    let discoverInDocument (data: UrlData) (document: HtmlDocument) selector =
+        try
+            getUrlFromSourceDocument document selector data.Target
+            |> List.tryPick (tryResolveEndpoint data.Target)
+            |> function
+                | Some endpoint -> Found { Endpoint = endpoint; RequestBody = data }
+                | None -> Missing
+        with _ -> Failed "Webmention discovery failed: HTML endpoint inspection failed."
 
-        let scheme = data.Endpoint.Scheme
-        let authority = data.RequestBody.Target.GetLeftPart(UriPartial.Authority)
+    let discoverUrlAsync (data: UrlData) = task {
+        let! header = discoverUrlInHeaderAsync data
+        match header with
+        | Found endpoint -> return DiscoverySuccess endpoint
+        | _ ->
+            let headerError = match header with Failed error -> Some error | _ -> None
+            let! html = loadHtmlAsync data.Target
+            match html with
+            | Ok document ->
+                match discoverInDocument data document EndpointSelectors.linkElement with
+                | Found endpoint -> return DiscoverySuccess endpoint
+                | linkResult ->
+                    match discoverInDocument data document EndpointSelectors.anchorElement with
+                    | Found endpoint -> return DiscoverySuccess endpoint
+                    | anchorResult ->
+                        let failure =
+                            [headerError; (match linkResult with Failed e -> Some e | _ -> None); (match anchorResult with Failed e -> Some e | _ -> None)]
+                            |> List.tryPick id
+                        return DiscoveryError (Option.defaultValue ErrorMessages.noEndpoint failure)
+            | Error firstError ->
+                // A fresh attempt preserves anchor fallback when the first HTML request or parse fails.
+                let! retry = loadHtmlAsync data.Target
+                match retry with
+                | Ok document ->
+                    match discoverInDocument data document EndpointSelectors.linkElement with
+                    | Found endpoint -> return DiscoverySuccess endpoint
+                    | _ ->
+                        match discoverInDocument data document EndpointSelectors.anchorElement with
+                        | Found endpoint -> return DiscoverySuccess endpoint
+                        | _ -> return DiscoveryError (Option.defaultValue firstError headerError)
+                | Error retryError -> return DiscoveryError retryError
+    }
 
-        let constructedUrl = 
-            match scheme.Contains(Http.httpScheme) with
-            | true -> data.Endpoint
-            | false -> 
-                let noQueryUrl = 
-                    data.Endpoint.OriginalString.Split("?")
-                    |> Array.head
-
-                new Uri($"{authority}{noQueryUrl}")
-
-        { data with Endpoint = constructedUrl }
-
-    /// <summary>
-    /// Discovers webmention endpoint using all available methods.
-    /// Tries HTTP headers, link elements, and anchor elements sequentially.
-    /// Returns the first successfully discovered endpoint.
-    /// </summary>
-    /// <param name="data">The source and target URL data.</param>
-    /// <returns>A task with DiscoverySuccess if any method succeeds, or DiscoveryError if all fail.</returns>
-    let discoverUrlAsync (data: UrlData) = 
-        task {
-            let! headerResult = discoverUrlInHeaderAsync data
-            let! linkResult = discoverUrlInLinkTagAsync data
-            let! anchorResult = discoverUrlInAnchorTagAsync data
-
-            let discoveryResults = 
-                [headerResult; linkResult; anchorResult]                
-                |> List.choose(fun r -> 
-                    match r with
-                    | DiscoverySuccess d -> Some d 
-                    | DiscoveryError _ -> None)
-
-            let result = 
-                match discoveryResults.IsEmpty with
-                | true -> DiscoveryError ErrorMessages.noEndpoint
-                | false -> 
-                    discoveryResults 
-                    |> List.head 
-                    |> constructUrl 
-                    |> DiscoverySuccess
-
-            return result
-        }
-
-    /// <summary>
-    /// Helper to discover endpoint from form parse result.
-    /// </summary>
-    /// <param name="result">The form parse result.</param>
-    /// <returns>A task with discovery result.</returns>
-    let discoverUrlFromFormAsync (result:FormParseResult) = 
+    let discoverUrlFromFormAsync (result: FormParseResult) =
         match result with
-        | ParseSuccess s -> discoverUrlAsync s
-        | ParseError e -> task { return DiscoveryError e }
+        | ParseSuccess data -> discoverUrlAsync data
+        | ParseError error -> task { return DiscoveryError error }
 
-    /// <summary>
-    /// Discovers webmention endpoint from HTTP request form data.
-    /// </summary>
-    /// <param name="req">HTTP request containing source and target in form body.</param>
-    /// <returns>A task with DiscoverySuccess containing endpoint data, or DiscoveryError.</returns>
-    member x.DiscoverEndpointAsync (req: HttpRequest) = 
-        task {
-            let formParseResult = getSourceAndTargetUrlsFromFormBody req
+    /// <summary>Creates a service that uses the supplied HTTP client for discovery requests.</summary>
+    /// <param name="httpClient">The HTTP client. Its lifetime remains owned by the caller.</param>
+    new (httpClient: HttpClient) =
+        UrlDiscoveryService(
+            (fun uri -> getDocumentHeadersWithClientAsync httpClient uri),
+            (fun uri -> getDocumentContentWithClientAsync httpClient uri))
 
-            let! discoveryResult = discoverUrlFromFormAsync formParseResult
+    /// Creates a service that uses the default HTTP transport.
+    new () = UrlDiscoveryService(getDocumentHeadersAsync, getDocumentContentAsync)
 
-            return discoveryResult
-        }
+    /// <summary>Discovers an endpoint from an incoming HTTP request.</summary>
+    member _.DiscoverEndpointAsync (req: HttpRequest) = task {
+        return! discoverUrlFromFormAsync (getSourceAndTargetUrlsFromFormBody req)
+    }
 
-    /// <summary>
-    /// Discovers webmention endpoint from structured URL data.
-    /// </summary>
-    /// <param name="data">The UrlData containing source and target URLs.</param>
-    /// <returns>A task with DiscoverySuccess containing endpoint data, or DiscoveryError.</returns>
-    member x.DiscoverEndpointAsync (data: UrlData) = 
-        task {
-            let! discoveryResult = discoverUrlAsync data
-            return discoveryResult
-        }
+    /// <summary>Discovers an endpoint from source and target URLs.</summary>
+    member _.DiscoverEndpointAsync (data: UrlData) = discoverUrlAsync data
