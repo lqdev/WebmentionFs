@@ -62,6 +62,14 @@ let ``A valid header returns before malformed HTML is requested`` () = task {
 }
 
 [<Fact>]
+let ``A comma inside a Link endpoint URI is preserved`` () = task {
+    let service, calls = fixture (Some "<https://target.example/wm?tags=a,b>; title=\"some, label\"; rel=\"webmention\"") []
+    let! result = service.DiscoverEndpointAsync(discoveryData)
+    Assert.Equal("https://target.example/wm?tags=a,b", endpoint result)
+    Assert.Equal<string list>(["HEAD"], List.ofSeq calls)
+}
+
+[<Fact>]
 let ``HTML link discovery returns its endpoint using one document request`` () = task {
     let html = "<html><head><link rel='webmention' href='/wm'></head><body></body></html>"
     let service, calls = fixture None [html]
@@ -110,6 +118,14 @@ let ``An HTML parse failure does not prevent anchor fallback on the next respons
     let service, calls = fixture None ["<"; "<a rel='webmention' href='/anchor'>Send</a>"]
     let! result = service.DiscoverEndpointAsync(discoveryData)
     Assert.Equal("https://target.example/anchor", endpoint result)
+    Assert.Equal<string list>(["HEAD"; "GET"; "GET"], List.ofSeq calls)
+}
+
+[<Fact>]
+let ``An HTML retry searches link elements before anchor fallback`` () = task {
+    let service, calls = fixture None ["<"; "<link rel='webmention' href='/link'>"]
+    let! result = service.DiscoverEndpointAsync(discoveryData)
+    Assert.Equal("https://target.example/link", endpoint result)
     Assert.Equal<string list>(["HEAD"; "GET"; "GET"], List.ofSeq calls)
 }
 

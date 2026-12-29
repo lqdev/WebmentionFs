@@ -2,6 +2,7 @@ namespace WebmentionFs.Services
 
 open System
 open System.Net.Http
+open System.Text
 open System.Threading.Tasks
 open Microsoft.AspNetCore.Http
 open FSharp.Data
@@ -26,12 +27,44 @@ type UrlDiscoveryService internal
                                   (endpoint.Scheme = Uri.UriSchemeHttp || endpoint.Scheme = Uri.UriSchemeHttps) -> Some endpoint
             | _ -> None
 
+    let splitLinkValues (value: string) =
+        let values = ResizeArray<string>()
+        let current = StringBuilder()
+        let mutable inTarget = false
+        let mutable inQuotedString = false
+        let mutable escaped = false
+
+        for character in value do
+            if escaped then
+                current.Append(character) |> ignore
+                escaped <- false
+            elif inQuotedString && character = '\\' then
+                current.Append(character) |> ignore
+                escaped <- true
+            elif character = '"' then
+                current.Append(character) |> ignore
+                inQuotedString <- not inQuotedString
+            elif not inQuotedString && character = '<' then
+                current.Append(character) |> ignore
+                inTarget <- true
+            elif not inQuotedString && character = '>' then
+                current.Append(character) |> ignore
+                inTarget <- false
+            elif character = ',' && not inTarget && not inQuotedString then
+                values.Add(current.ToString())
+                current.Clear() |> ignore
+            else
+                current.Append(character) |> ignore
+
+        values.Add(current.ToString())
+        values
+
     let tryFindHeaderEndpoint (response: HttpResponseMessage) (data: UrlData) =
         match response.Headers.TryGetValues("Link") with
         | false, _ -> None
         | true, values ->
             values
-            |> Seq.collect (fun value -> value.Split(','))
+            |> Seq.collect splitLinkValues
             |> Seq.tryPick (fun value ->
                 let openBracket = value.IndexOf('<')
                 let closeBracket = value.IndexOf('>')
@@ -108,9 +141,12 @@ type UrlDiscoveryService internal
                 let! retry = loadHtmlAsync data.Target
                 match retry with
                 | Ok document ->
-                    match discoverInDocument data document EndpointSelectors.anchorElement with
+                    match discoverInDocument data document EndpointSelectors.linkElement with
                     | Found endpoint -> return DiscoverySuccess endpoint
-                    | _ -> return DiscoveryError (Option.defaultValue firstError headerError)
+                    | _ ->
+                        match discoverInDocument data document EndpointSelectors.anchorElement with
+                        | Found endpoint -> return DiscoverySuccess endpoint
+                        | _ -> return DiscoveryError (Option.defaultValue firstError headerError)
                 | Error retryError -> return DiscoveryError retryError
     }
 
