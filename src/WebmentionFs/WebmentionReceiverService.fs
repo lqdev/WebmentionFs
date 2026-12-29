@@ -103,6 +103,10 @@ type WebmentionReceiverService (
     /// </summary>
     member x.WebmentionValidationService = webmentionValidationService
 
+    /// <summary>Gets the webmention validation service using the original misspelled API name.</summary>
+    [<Obsolete("Use WebmentionValidationService instead.")>]
+    member x.WembentionValidationService = webmentionValidationService
 
 
-    
+
+

@@ -5,14 +5,22 @@
     <PackageId>lqdev.WebmentionFs</PackageId>
     <Title>WebmentionFs</Title>
     <Description></Description>
-    <Version>0.0.7</Version>
+    <Version>0.0.8</Version>
+    <EnablePackageValidation>true</EnablePackageValidation>
+    <PackageValidationBaselineVersion>0.0.7</PackageValidationBaselineVersion>
     <Authors>Luis Quintanilla</Authors>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://github.com/lqdev/WebmentionFs</PackageProjectUrl>
     <RepositoryUrl>https://github.com/lqdev/WebmentionFs.git</RepositoryUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageReleaseNotes>Short-circuit successful header discovery, preserve HTML fallback, return controlled request and parsing errors, and update the vulnerable HTTP abstractions dependency.</PackageReleaseNotes>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
   </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="WebmentionFs.Tests" />
+    <PackageReference Update="FSharp.Core" Version="7.0.0" />
+  </ItemGroup>
 
   <ItemGroup>
     <Compile Include="Domain.fs" />
@@ -27,11 +35,11 @@
 
   <ItemGroup>
     <PackageReference Include="FSharp.Data" Version="5.0.2" />
-    <PackageReference Include="Microsoft.AspNetCore.Http.Abstractions" Version="2.2.0" />
+    <PackageReference Include="Microsoft.AspNetCore.Http.Abstractions" Version="2.3.15" />
   </ItemGroup>
 
   <ItemGroup>
-    <None Include="README.md" Pack="true" PackagePath="\" />
+    <None Include="../../README.md" Pack="true" PackagePath="\" />
   </ItemGroup>
 
 </Project>

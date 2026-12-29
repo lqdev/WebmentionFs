@@ -39,8 +39,18 @@ dotnet add package lqdev.WebmentionFs
 
 ### PackageReference
 ```xml
-<PackageReference Include="lqdev.WebmentionFs" Version="0.0.7" />
+<PackageReference Include="lqdev.WebmentionFs" Version="0.0.8" />
 ```
+
+## Release notes
+
+### 0.0.8
+
+- Stop endpoint discovery after finding a valid HTTP Link header.
+- Preserve HTML link and anchor fallback while converting request and parse failures into discovery errors.
+- Update `Microsoft.AspNetCore.Http.Abstractions` to 2.3.15 to remove the affected transitive encoding package.
+
+To build the release package manually, run `./scripts/Publish-Package.ps1`. After reviewing the package, set `NUGET_API_KEY` in the terminal and run `./scripts/Publish-Package.ps1 -Publish` to upload it to NuGet.
 
 ## 🚀 Quick Start
 
