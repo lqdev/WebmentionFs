@@ -39,7 +39,7 @@ dotnet add package lqdev.WebmentionFs
 
 ### PackageReference
 ```xml
-<PackageReference Include="lqdev.WebmentionFs" Version="0.0.8" />
+<PackageReference Include="lqdev.WebmentionFs" Version="0.0.9" />
 ```
 
 ## Release notes
@@ -51,6 +51,28 @@ dotnet add package lqdev.WebmentionFs
 - Update `Microsoft.AspNetCore.Http.Abstractions` to 2.3.15 to remove the affected transitive encoding package.
 
 To build the release package manually, run `./scripts/Publish-Package.ps1`. After reviewing the package, set `NUGET_API_KEY` in the terminal and run `./scripts/Publish-Package.ps1 -Publish` to upload it to NuGet.
+
+### 0.0.9
+
+- Allow applications to provide an `HttpClient` to endpoint discovery, including a descriptive `User-Agent`.
+
+## Configure the discovery HTTP client
+
+`UrlDiscoveryService` accepts an `HttpClient` for its discovery requests. The service does not
+dispose an injected client; the application manages its lifetime.
+
+```f#
+open System.Net.Http
+open WebmentionFs.Services
+
+let httpClient = new HttpClient()
+httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("MySiteWebmentions/1.0 (+https://example.com)")
+
+let discoveryService = new UrlDiscoveryService(httpClient)
+let senderService = new WebmentionSenderService(discoveryService)
+```
+
+The parameterless `UrlDiscoveryService()` constructor remains available.
 
 ## 🚀 Quick Start
 

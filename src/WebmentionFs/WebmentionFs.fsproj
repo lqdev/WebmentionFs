@@ -5,7 +5,7 @@
     <PackageId>lqdev.WebmentionFs</PackageId>
     <Title>WebmentionFs</Title>
     <Description></Description>
-    <Version>0.0.8</Version>
+    <Version>0.0.9</Version>
     <EnablePackageValidation>true</EnablePackageValidation>
     <PackageValidationBaselineVersion>0.0.7</PackageValidationBaselineVersion>
     <Authors>Luis Quintanilla</Authors>
@@ -13,7 +13,7 @@
     <PackageProjectUrl>https://github.com/lqdev/WebmentionFs</PackageProjectUrl>
     <RepositoryUrl>https://github.com/lqdev/WebmentionFs.git</RepositoryUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageReleaseNotes>Short-circuit successful header discovery, preserve HTML fallback, return controlled request and parsing errors, and update the vulnerable HTTP abstractions dependency.</PackageReleaseNotes>
+    <PackageReleaseNotes>Short-circuit successful header discovery, preserve HTML fallback, return controlled request and parsing errors, update the vulnerable HTTP abstractions dependency, and allow configuring the discovery HTTP client.</PackageReleaseNotes>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
   </PropertyGroup>
 
