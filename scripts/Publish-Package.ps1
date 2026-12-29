@@ -13,7 +13,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "dotnet pack failed with exit code $LASTEXITCODE."
 }
 
-$packagePath = Join-Path (Split-Path -Parent $projectPath) 'bin\Release\lqdev.WebmentionFs.0.0.8.nupkg'
+$packagePath = Join-Path (Split-Path -Parent $projectPath) 'bin\Release\lqdev.WebmentionFs.0.0.9.nupkg'
 if (-not (Test-Path -LiteralPath $packagePath)) {
     throw "Expected package was not created: $packagePath"
 }

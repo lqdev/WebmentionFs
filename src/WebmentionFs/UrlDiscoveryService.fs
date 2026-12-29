@@ -119,6 +119,14 @@ type UrlDiscoveryService internal
         | ParseSuccess data -> discoverUrlAsync data
         | ParseError error -> task { return DiscoveryError error }
 
+    /// <summary>Creates a service that uses the supplied HTTP client for discovery requests.</summary>
+    /// <param name="httpClient">The HTTP client. Its lifetime remains owned by the caller.</param>
+    new (httpClient: HttpClient) =
+        UrlDiscoveryService(
+            (fun uri -> getDocumentHeadersWithClientAsync httpClient uri),
+            (fun uri -> getDocumentContentWithClientAsync httpClient uri))
+
+    /// Creates a service that uses the default HTTP transport.
     new () = UrlDiscoveryService(getDocumentHeadersAsync, getDocumentContentAsync)
 
     /// <summary>Discovers an endpoint from an incoming HTTP request.</summary>

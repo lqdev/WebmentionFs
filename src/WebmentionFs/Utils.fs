@@ -45,6 +45,13 @@ module Utils =
             return response
         }
 
+    /// Sends an HTTP HEAD request using the supplied client.
+    let getDocumentHeadersWithClientAsync (client:HttpClient) (uri:Uri) =
+        task {
+            let request = new HttpRequestMessage(new HttpMethod("HEAD"), uri)
+            return! client.SendAsync(request)
+        }
+
     /// <summary>
     /// Sends an HTTP GET request to retrieve HTML document content.
     /// </summary>
@@ -68,6 +75,14 @@ module Utils =
             return! client.SendAsync(reqMessage)
         }
 
+    /// Sends an HTML-accepting HTTP GET request using the supplied client.
+    let getDocumentContentWithClientAsync (client:HttpClient) (uri:Uri) =
+        task {
+            let request = new HttpRequestMessage(new HttpMethod("GET"), uri)
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(Http.htmlContentType))
+            return! client.SendAsync(request)
+        }
+
     /// <summary>
     /// Uses CSS selectors to find links in an HTML document that match the target URL.
     /// </summary>
@@ -81,4 +96,4 @@ module Utils =
     /// </remarks>
     let getUrlFromSourceDocument (doc:HtmlDocument) (selector:string) (target:Uri) = 
         doc.CssSelect(selector)
-        |> List.map(fun x -> x.AttributeValue("href"))                
+        |> List.map(fun x -> x.AttributeValue("href"))

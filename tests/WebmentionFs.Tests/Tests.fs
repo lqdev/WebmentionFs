@@ -9,6 +9,21 @@ open Xunit
 open WebmentionFs
 open WebmentionFs.Services
 
+type private DiscoveryHandler() =
+    inherit HttpMessageHandler()
+
+    let requests = ResizeArray<HttpMethod * string>()
+
+    override _.SendAsync(request, _) =
+        let userAgent = request.Headers.UserAgent |> Seq.map string |> String.concat " "
+        requests.Add(request.Method, userAgent)
+        let result = new HttpResponseMessage(HttpStatusCode.OK)
+        if request.Method = HttpMethod.Get then
+            result.Content <- new StringContent("<link rel='webmention' href='/wm'>", Encoding.UTF8, "text/html")
+        Task.FromResult(result)
+
+    member _.Requests = requests |> Seq.toList
+
 let private discoveryData =
     { Source = Uri("https://source.example/note"); Target = Uri("https://target.example/posts/article") }
 
@@ -114,6 +129,20 @@ let ``No advertised endpoint preserves the existing consumer error`` () = task {
     match result with
     | DiscoveryError error -> Assert.Equal("No webmention endpoint available", error)
     | DiscoverySuccess _ -> Assert.Fail("Expected no endpoint")
+}
+
+[<Fact>]
+let ``Injected HttpClient sends the configured User-Agent for discovery`` () = task {
+    use handler = new DiscoveryHandler()
+    use client = new HttpClient(handler)
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("ExampleWebmentions/1.0")
+
+    let service = new UrlDiscoveryService(client)
+    let! result = service.DiscoverEndpointAsync(discoveryData)
+
+    Assert.Equal("https://target.example/wm", endpoint result)
+    Assert.Equal<HttpMethod list>([HttpMethod.Head; HttpMethod.Get], handler.Requests |> List.map fst)
+    Assert.All(handler.Requests, fun (_, userAgent) -> Assert.Contains("ExampleWebmentions/1.0", userAgent))
 }
 
 /// <summary>
